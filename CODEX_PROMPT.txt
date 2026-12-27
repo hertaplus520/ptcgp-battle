@@ -1,0 +1,70 @@
+Upgrade `battle.js` and `battle.test.js` in this Pokémon TCG Pocket (PTCGP) rules & AI battle simulator to faithfully simulate the current C1/C2 competitive meta (33 decks in `data/meta-decks.js`) and significantly strengthen the AI (`chooseAiAction`).
+
+### Hard Constraints
+- Keep `battle.js` zero-dependency, deterministic (seeded PRNG, AI scoring MUST NOT advance `s.seed`), compatible with both browser (`window.Battle`) and Node (`module.exports`), preserving all existing exported APIs and Chinese battle logs.
+- Keep `40 games` simulation fast (target < 80 ms on Node).
+- Do NOT modify `data/cards.js` or `data/meta-decks.js`.
+- Every existing test in `battle.test.js` MUST keep passing; add targeted unit tests for every new mechanic and AI improvement you implement.
+
+### Part 1: Implement Missing C1/C2 Meta Abilities (from `data/meta-decks.js`)
+Implement exact PTCGP rules for all 22 meta abilities currently missing in `battle.js`:
+1. **Energy Ramp Abilities**:
+   - `Magneton [Volt Charge]` (`A1-098`): once/turn attach 1 `{L}` from Energy Zone to itself.
+   - `Zeraora [Thunderclap Flash]` (`A3a-021`): at end of your first turn (`s.turn <= 2`), attach 1 `{L}` from Energy Zone to itself.
+   - `Hydreigon [Roar in Unison]` (`B1-157`): once/turn attach 2 `{D}` from Energy Zone to itself and deal 30 self-damage (only legal if `hp > 30` or resolves KO properly).
+   - `Blastoise [Aqua Charge]` (`C1-031`): once/turn attach 1 `{W}` from Energy Zone to itself.
+   - `Pawmot [Electrocreation]` (`C1-050`): once/turn attach 1 `{L}` from Energy Zone to Active `{L}` Pokémon.
+   - `Baxcalibur [Ice Maker]`: once/turn attach 1 `{W}` from Energy Zone to Active `{W}` Pokémon.
+   - `Charmeleon [Ignition]` (`B2b-008`): on evolve from hand, attach 1 `{R}` from Energy Zone to Active `{R}` Pokémon.
+   - `Dragonair [Dragon’s Blessing]`: once/turn while on Bench, attach 1 Energy from discard pile to Active `{N}` Pokémon.
+   - `Miraidon ex [Legendary Drive]` (`B3a-019`): when played from hand onto Bench, optionally switch with Active and move all Energy in play to Miraidon ex.
+2. **Damage / Defense / Immunity / Utility Abilities**:
+   - `Oricorio [Safeguard]` (`A3-066`): prevent all attack damage from opponent's Pokémon ex (critical meta wall!).
+   - `Charizard [Flame Aura]` (`C1-018`): whenever `{R}` Energy is attached from Energy Zone to this Pokémon, do 30 damage to opponent's Active.
+   - `Indeedee ex [Watch Over]` (`B1-121`): once/turn heal 20 damage from Active Pokémon.
+   - `Shuckle ex [Solid Shell]` (`A4-021`) & `Furfrou [Fur Coat]`: take −20 damage from attacks.
+   - `Bombirdier [Villainous Delivery]` (`B3-115`): while on Bench, Active `{D}` Retreat Cost −1.
+   - `Teal Mask Ogerpon ex [Soothing Wind]` (`B2-017`): your Pokémon with Energy attached recover from and cannot be affected by Special Conditions.
+   - `Pidgeot [Mach Draw]`: once/turn draw 1 card.
+   - `Nihilego [More Poison]`: opponent's Active takes +10 Poison damage during checkup.
+   - `Darkrai [Bad Dreams]`: at end of each turn, if opponent's Active is Asleep, do 20 damage.
+   - `Meloetta [Strange Singing]`: start of turn if Active, search 1 random `{P}` Pokémon from deck.
+   - `Eevee [Boosted Evolution]`: while Active, can evolve on turn 1 or the turn it was played.
+   - `Team Rocket's Weezing ex [Boiler Smog]`: on evolve from hand, opponent's Active becomes Poisoned and Burned.
+
+### Part 2: Implement Missing C1/C2 Meta Trainers, Tools & Stadiums
+1. **Stadiums**:
+   - `Hiking Trail`: end of each player's turn, draw until 3 cards in hand.
+   - `Soothing Shore`: end of each player's turn, heal 20 from each of their Pokémon with `{W}` Energy.
+   - `Fragrant Forest`: once/turn active player searches 1 random Basic `{G}` Pokémon.
+   - `Sunken Temple`: prevent all damage to Benched Pokémon from opponent's attacks and Abilities.
+   - `Rainbow Cave`: once/turn discard generated Energy to generate next Energy.
+2. **Items / Supporters**:
+   - `Field Blower`: discard a Tool on any Pokémon or discard the active Stadium.
+   - `Silver Feather`: attach 2 `{W}` Energy from discard pile to Active `Lugia ex`.
+   - `Clemont`: put up to 2 random cards from `{Magneton, Heliolisk, Clemont's Backpack}` from deck to hand.
+   - `Clemont's Backpack`: this turn Magneton/Heliolisk attacks do +20 damage.
+   - `Professor Turo`: shuffle 1 of your Future Pokémon in play into deck (when bench exists).
+   - `Professor Sada`: attach up to 3 different Energy types from discard pile to Ancient Pokémon.
+   - `Wallace`: evolve 1 `{W}` Pokémon with max HP ≤ 50 directly from deck.
+3. **Tools**:
+   - `Memory Light`: attached Pokémon can also use attacks from its previous Evolutions (`preCards` / evolution stack!).
+   - `Lucky Egg`: when KO'd by opponent's attack damage, draw until 5 cards in hand.
+   - `Clear Veil`: prevent opponent attack effects (status/discard/retreat lock) on attached Pokémon.
+   - `Giant Bomb`: discard at end of opponent's turn; if Active and takes ≥120 attack damage, do 80 damage to attacker.
+
+### Part 3: Upgrade Battle AI (`chooseAiAction` & `autoSetupPlayer`)
+1. **Lethal & Prize-Trade Awareness**:
+   - Check exact KO thresholds (`damage >= hp(defender)` and 2-hit KO math). Never waste `Red`/`Giovanni`/`Cyrus`/`Sabrina` when already lethal without them, and prioritize winning the game immediately (reaching 3 points) over defensive plays!
+   - Respect **Oricorio [Safeguard]**: if opponent's Active is immune to our Active ex, prioritize switching to a non-ex attacker, gusting (`Sabrina`/`Cyrus`/`Repel`), or using passive chip abilities (`Greninja`/`Darkrai ex`/`Charizard Flame Aura`).
+2. **3-Prize Mega Preservation**:
+   - Avoid feeding a low-HP 3-prize Mega ex to an obvious next-turn KO if a safe retreat or heal keeps it alive while a 1-prize Pokémon can absorb the hit.
+3. **Smart Energy & Ability Ordering**:
+   - Use search/draw/ramp abilities (`Volt Charge`, `Aqua Charge`, `Roar in Unison`, `Electrocreation`, `Ice Maker`, `Watch Over`, `Mach Draw`, `Fragrant Forest`) BEFORE deciding attack/attach/retreat.
+   - Prefer attaching manual turn energy to the Pokémon that reaches its attack cost threshold this turn (or next turn if Active already has enough energy, especially for `Charizard [Flame Aura]` or bench sweepers).
+   - Smart `Field Blower` targeting (prioritize removing opponent's `Giant Cape`/`Eviolite`/`Rocky Helmet`/`Deceptive Needle`/`Light Ball` or opponent-favorable Stadium).
+
+### Part 4: Verification
+1. Add comprehensive unit tests in `battle.test.js` covering all new abilities, trainers, tools (`Memory Light`, `Oricorio [Safeguard]`, `Hydreigon`, `Charizard Flame Aura`, `Miraidon ex`, `Field Blower`, `Giant Bomb`, `Lucky Egg`, Stadiums), and AI lethal / Safeguard / Mega-retreat decisions.
+2. Add a meta round-robin sanity check in `battle.test.js` verifying ALL 33 decks from `data/meta-decks.js` execute full AI games to completion without crashes, infinite loops, or `NaN` damage.
+3. Run `node --check battle.js && node --check battle.test.js && node battle.test.js` and verify ALL tests pass with exit code 0 and 40-game benchmark stays fast (< 80 ms).
